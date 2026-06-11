@@ -1,0 +1,1096 @@
+# KrishiDam — Master Build Prompt
+# Bangladesh Agricultural Reverse Auction Platform
+# Contest: Cloud Camp BD — Infinity AI BuildFest (Final Round)
+# Category: Custom E-Commerce Solution (Showcase)
+
+---
+
+## HOW TO USE THIS PROMPT WITH CLAUDE CODE
+
+This file is structured for sequential Claude Code sessions.
+- **First message to Claude Code:** Paste the FOUNDATION CONTEXT block (everything up to BUILD PHASES)
+- **Each subsequent message:** Paste one BUILD PHASE at a time
+- **Do not paste everything at once.** Claude Code works best with focused, phased instructions.
+- After the final phase, you will have a complete fullstack application.
+
+---
+
+## WHAT YOU ARE BUILDING
+
+KrishiDam (কৃষিদাম) is a reverse auction platform that connects Bangladeshi rice farmers directly with rice mills — eliminating middlemen by letting mills compete for farmer crops, not the other way around.
+
+**The one-line problem:** A Bangladeshi rice farmer in debt has one buyer — whoever is nearest. No competition, no information, no power.
+
+**The one-line solution:** Farmers post their crop. Mills bid. AI enforces a fair price floor. Admin governs the rules. Everything is recorded publicly.
+
+**Four things that make this different from any existing platform:**
+1. Mills come to farmers, not farmers to mills
+2. AI calculates a mandatory price floor — no bid can exploit desperation
+3. Every transaction, every price revision, every quality dispute is a permanent public record
+4. A human admin acts as platform guardian — sets fair prices, issues yellow/red cards to mills, approves registrations, and can intervene in disputes
+
+---
+
+## TECH STACK (STRICT — DO NOT DEVIATE)
+
+```
+Frontend:         Next.js 14 + React 19 + TypeScript
+Styling:          Tailwind CSS (light/dark mode)
+Icons:            Lucide React only (no emojis anywhere)
+Database:         Supabase PostgreSQL
+Auth:             Supabase Auth (Phone OTP via SMS)
+Backend Logic:    Supabase RLS + Edge Functions + Database Triggers
+Automation:       n8n (SMS workflows, notification routing)
+AI Service:       Python FastAPI (price floor engine, demand forecast, crop matching)
+SMS:              GreenSMS (Bengali SMS support)
+Push:             Web Push API (for mills on web/desktop)
+Payment:          bKash/Nagad webhook integration via Supabase
+Deployment:       Vercel (frontend) + Railway (AI FastAPI) + n8n Cloud
+Language:         Bengali (BN) primary + English (EN) toggle
+```
+
+---
+
+## COLOR SYSTEM
+
+```
+Light mode:
+  Background:     #FFFFFF
+  Surface:        #F8F9FA
+  Brand green:    #2B6F2C  (primary actions, trust)
+  Dark green:     #1A5A1B  (hover, active states)
+  Text primary:   #1F2937
+  Text secondary: #6B7280
+  Danger/alert:   #DC2626  (violations, warnings only)
+
+Dark mode:
+  Background:     #0F172A
+  Surface:        #1E293B
+  Brand green:    #86EFAC
+  Dark green:     #4ADE80
+  Text primary:   #F1F5F9
+  Text secondary: #CBD5E1
+  Danger/alert:   #EF4444
+
+Semantic (both modes):
+  Success:        #10B981
+  Warning:        #F59E0B
+  Error:          #DC2626
+  Info:           #3B82F6
+
+Typography:       Inter / System Sans
+Monospace:        Fira Code (prices, amounts, transaction IDs)
+Border radius:    6px (subtle, professional)
+```
+
+---
+
+## USER ROLES
+
+### 1. Farmer (কৃষক)
+- Primary users. Basic Android or SMS-only phones.
+- Posts crop listings. Receives mill contact requests.
+- Negotiates inside platform. Confirms delivery and payment.
+- Views public mill trust scores before accepting contact.
+
+### 2. Rice Mill (চালকল)
+- Registers with mill name, BIN/trade license, district, contact.
+- Sets buying preferences (crop types, grades, quantities, regions).
+- Sees farmer posts as a feed. Initiates contact on matching posts.
+- Maintains public processed rice inventory board.
+- Has a public trust profile (bid history, price revision count, flags).
+- Subject to admin-issued yellow and red cards.
+
+### 3. Public (no login required)
+- Views live buying prices by region and crop type.
+- Views processed rice inventory at each registered mill.
+- Views confirmed transaction history (anonymized farmer, named mill).
+- Views mill trust scores and card history.
+
+### 4. Admin (Platform Guardian)
+- The single most important role for platform integrity.
+- Sets and updates government reference prices each season.
+- Reviews and approves farmer and mill registrations.
+- Issues manual yellow or red cards to mills for misconduct.
+- Reviews disputed price revisions and makes final rulings.
+- Can suspend or ban mills for serious violations.
+- Views full platform analytics: price compliance, transaction volume, flag trends.
+- Receives daily digest of auto-generated flags for review.
+- Can override auto-flags if context justifies (e.g. genuine quality dispute).
+- Cannot override AI floor price — that is system-only.
+- Has access to all phone numbers and identities (for dispute resolution only).
+
+---
+
+## DATABASE SCHEMA
+
+```sql
+-- Users (extended Supabase auth)
+users
+  id                UUID PRIMARY KEY
+  phone             VARCHAR(15) UNIQUE NOT NULL
+  role              ENUM('farmer', 'mill', 'admin')
+  name              TEXT
+  district          TEXT
+  upazila           TEXT
+  verified          BOOLEAN DEFAULT false
+  trust_score       INT DEFAULT 100
+  created_at        TIMESTAMP
+
+-- Farmer profiles
+farmer_profiles
+  id                UUID PRIMARY KEY REFERENCES users(id)
+  nid_number        TEXT
+  land_type         ENUM('own', 'leased', 'both')
+  primary_crops     TEXT[]
+  bank_account      TEXT
+  bkash_number      TEXT
+  total_listings    INT DEFAULT 0
+  completed_deals   INT DEFAULT 0
+
+-- Mill profiles
+mill_profiles
+  id                UUID PRIMARY KEY REFERENCES users(id)
+  mill_name         TEXT NOT NULL
+  bin_number        TEXT
+  license_number    TEXT
+  capacity_ton      INT
+  buying_preferences JSONB  -- {crop_types[], grades[], max_qty, districts[]}
+  push_subscription JSONB
+  public_visible    BOOLEAN DEFAULT true
+  suspended         BOOLEAN DEFAULT false
+  suspension_reason TEXT
+  suspended_by      UUID REFERENCES users(id)
+  suspended_at      TIMESTAMP
+
+-- Crop listings (farmer posts)
+crop_listings
+  id                UUID PRIMARY KEY
+  farmer_id         UUID REFERENCES users(id)
+  crop_type         ENUM('boro', 'aman', 'aus', 'other')
+  variety           TEXT
+  quantity_kg       INT
+  quality_grade     ENUM('A', 'B', 'C')
+  moisture_pct      DECIMAL
+  chita_pct         DECIMAL
+  harvest_date      DATE
+  available_date    DATE
+  location_district TEXT
+  location_upazila  TEXT
+  expected_min_price DECIMAL
+  expected_max_price DECIMAL
+  ai_floor_price    DECIMAL
+  govt_ref_price    DECIMAL
+  status            ENUM('active', 'negotiating', 'sold', 'expired', 'cancelled')
+  created_at        TIMESTAMP
+  expires_at        TIMESTAMP
+
+-- Mill contact requests
+contact_requests
+  id                UUID PRIMARY KEY
+  listing_id        UUID REFERENCES crop_listings(id)
+  mill_id           UUID REFERENCES users(id)
+  farmer_id         UUID REFERENCES users(id)
+  offered_price     DECIMAL
+  message           TEXT
+  status            ENUM('pending', 'accepted', 'rejected', 'negotiating', 'deal_done', 'cancelled')
+  created_at        TIMESTAMP
+
+-- Negotiation messages
+negotiation_messages
+  id                UUID PRIMARY KEY
+  request_id        UUID REFERENCES contact_requests(id)
+  sender_id         UUID REFERENCES users(id)
+  sender_role       ENUM('farmer', 'mill')
+  message           TEXT
+  price_offered     DECIMAL
+  created_at        TIMESTAMP
+
+-- Confirmed transactions
+transactions
+  id                UUID PRIMARY KEY
+  listing_id        UUID REFERENCES crop_listings(id)
+  request_id        UUID REFERENCES contact_requests(id)
+  farmer_id         UUID REFERENCES users(id)
+  mill_id           UUID REFERENCES users(id)
+  crop_type         TEXT
+  variety           TEXT
+  quantity_kg       INT
+  agreed_price      DECIMAL
+  total_amount      DECIMAL
+  payment_method    ENUM('bkash', 'nagad', 'bank', 'cash')
+  payment_status    ENUM('pending', 'partial', 'completed')
+  delivery_status   ENUM('pending', 'in_transit', 'delivered', 'confirmed')
+  final_price       DECIMAL
+  price_revised     BOOLEAN DEFAULT false
+  revision_reason   TEXT
+  farmer_confirmed  BOOLEAN DEFAULT false
+  mill_confirmed    BOOLEAN DEFAULT false
+  public_record     BOOLEAN DEFAULT true
+  created_at        TIMESTAMP
+  completed_at      TIMESTAMP
+
+-- Price revisions log
+price_revisions
+  id                UUID PRIMARY KEY
+  transaction_id    UUID REFERENCES transactions(id)
+  mill_id           UUID REFERENCES users(id)
+  original_price    DECIMAL
+  revised_price     DECIMAL
+  reason            TEXT
+  farmer_disputed   BOOLEAN DEFAULT false
+  admin_reviewed    BOOLEAN DEFAULT false
+  admin_ruling      TEXT
+  admin_reviewed_by UUID REFERENCES users(id)
+  admin_reviewed_at TIMESTAMP
+  created_at        TIMESTAMP
+
+-- Mill processed rice inventory
+mill_inventory
+  id                UUID PRIMARY KEY
+  mill_id           UUID REFERENCES users(id)
+  rice_type         TEXT
+  category          ENUM('fine', 'medium', 'coarse', 'parboiled', 'aromatic')
+  quantity_kg       INT
+  price_per_kg      DECIMAL
+  available_from    DATE
+  notes             TEXT
+  updated_at        TIMESTAMP
+  public_visible    BOOLEAN DEFAULT true
+
+-- Government reference prices (admin sets these)
+govt_prices
+  id                UUID PRIMARY KEY
+  crop_type         TEXT
+  variety           TEXT
+  price_per_40kg    DECIMAL
+  price_per_kg      DECIMAL
+  season            TEXT
+  effective_from    DATE
+  effective_to      DATE
+  source            TEXT
+  notes             TEXT
+  created_by        UUID REFERENCES users(id)
+  created_at        TIMESTAMP
+  updated_by        UUID REFERENCES users(id)
+  updated_at        TIMESTAMP
+
+-- AI price floor cache
+price_floor_cache
+  id                UUID PRIMARY KEY
+  crop_type         TEXT
+  variety           TEXT
+  quality_grade     TEXT
+  district          TEXT
+  calculated_floor  DECIMAL
+  factors           JSONB
+  valid_until       TIMESTAMP
+  created_at        TIMESTAMP
+
+-- Notifications log
+notification_log
+  id                UUID PRIMARY KEY
+  user_id           UUID REFERENCES users(id)
+  channel           ENUM('sms', 'push', 'in_app')
+  type              TEXT
+  message           TEXT
+  sent_at           TIMESTAMP
+  delivered         BOOLEAN
+
+-- Mill cards (yellow/red — public trust system)
+mill_cards
+  id                UUID PRIMARY KEY
+  mill_id           UUID REFERENCES users(id)
+  card_type         ENUM('yellow', 'red')
+  reason_type       ENUM('price_revision', 'no_show', 'dispute', 'fraud', 'manual')
+  transaction_id    UUID REFERENCES transactions(id)
+  description       TEXT
+  auto_generated    BOOLEAN DEFAULT true
+  issued_by         UUID REFERENCES users(id)  -- NULL if auto, admin ID if manual
+  overridden        BOOLEAN DEFAULT false
+  override_reason   TEXT
+  overridden_by     UUID REFERENCES users(id)
+  overridden_at     TIMESTAMP
+  created_at        TIMESTAMP
+
+-- Admin action log (audit trail)
+admin_actions
+  id                UUID PRIMARY KEY
+  admin_id          UUID REFERENCES users(id)
+  action_type       TEXT  -- 'price_update', 'card_issued', 'card_overridden', 'mill_suspended', 'registration_approved', 'dispute_ruled'
+  target_type       TEXT  -- 'mill', 'farmer', 'transaction', 'govt_price'
+  target_id         UUID
+  description       TEXT
+  before_value      JSONB
+  after_value       JSONB
+  created_at        TIMESTAMP
+
+-- Platform settings (admin configures)
+platform_settings
+  key               TEXT PRIMARY KEY
+  value             TEXT
+  description       TEXT
+  updated_by        UUID REFERENCES users(id)
+  updated_at        TIMESTAMP
+```
+
+---
+
+## AI SERVICE (Python FastAPI)
+
+Deploy on Railway. Frontend calls via Supabase Edge Function proxy.
+
+**IMPORTANT — AI Fallback Rule:**
+If the FastAPI service is unreachable (Railway cold start, downtime), the system must NOT block the farmer. Fall back to the most recent valid entry in price_floor_cache for that crop_type + variety + district. If no cache exists, fall back to govt_price × 0.92. Always show the farmer a timestamp: "মূল্য সর্বশেষ আপডেট: [time]" so they know if it's live or cached.
+
+### Endpoint 1: POST /price-floor
+
+**Input:**
+```json
+{
+  "crop_type": "boro",
+  "variety": "BR-28",
+  "quality_grade": "A",
+  "moisture_pct": 14.2,
+  "chita_pct": 2.1,
+  "quantity_kg": 500,
+  "district": "Cumilla",
+  "harvest_date": "2025-06-01"
+}
+```
+
+**Logic (this is a model, not just a formula):**
+1. Fetch current admin-set govt reference price for crop + variety
+2. Fetch last 30 days confirmed transaction prices for same crop + district → calculate median
+3. Fetch last 7 days transaction count for same crop + district → calculate velocity score (0-1)
+4. Count active mill buying preferences matching crop + district → demand pressure score (0-1)
+5. Calculate seasonal coefficient: boro harvest peak (Apr-Jun) = 0.95, off-season = 1.05
+6. Apply quality deductions: moisture > 14% = -0.5% per point above, chita > 3% = -1% per point above
+7. Composite floor = (govt_price × 0.90 × seasonal_coeff) adjusted by demand_pressure and quality
+8. Final floor = max(composite_floor, market_median × 0.85)
+9. Store result in price_floor_cache with 6-hour validity
+10. Return floor + full factor breakdown in Bengali and English
+
+**Output:**
+```json
+{
+  "floor_price_per_kg": 29.50,
+  "govt_reference": 32.00,
+  "market_median_30d": 30.50,
+  "demand_index": "high",
+  "seasonal_factor": "peak_harvest",
+  "quality_deductions": 0.20,
+  "velocity_score": 0.72,
+  "explanation_bn": "আপনার ধানের ন্যূনতম মূল্য ৳২৯.৫০/কেজি। সরকারি মূল্য, বাজার তথ্য ও মৌসুমী চাহিদার উপর ভিত্তি করে নির্ধারিত।",
+  "explanation_en": "Floor ৳29.50/kg based on govt rate, 30-day market data, and seasonal demand.",
+  "confidence": "high",
+  "cached": false,
+  "valid_until": "2025-06-01T18:00:00Z"
+}
+```
+
+### Endpoint 2: POST /demand-forecast
+
+**Input:**
+```json
+{
+  "crop_type": "boro",
+  "variety": "BR-28",
+  "district": "Cumilla",
+  "quantity_kg": 500
+}
+```
+
+**Output:**
+```json
+{
+  "demand_level": "high",
+  "active_buyers": 4,
+  "competing_listings": 2,
+  "recommended_action": "post_now",
+  "reasoning_bn": "এই সপ্তাহে আপনার জেলায় ৪টি মিল সক্রিয়ভাবে কিনছে। এখনই পোস্ট করুন।",
+  "reasoning_en": "4 mills actively buying in your district this week. Good time to post.",
+  "expected_response_hours": 12
+}
+```
+
+### Endpoint 3: POST /match-mills
+
+Score all mills by buying preference match, distance, trust score, recent activity. Return ranked list of mill IDs.
+
+---
+
+## CORE BUSINESS RULES (AUTO-ENFORCED)
+
+**Rule 1 — AI Floor is Mandatory**
+Farmer's expected_min_price cannot be saved below ai_floor_price. Database trigger rejects it.
+Error shown: "আপনার সর্বনিম্ন মূল্য AI-নির্ধারিত ন্যূনতম মূল্যের নিচে হতে পারবে না।"
+
+**Rule 2 — Mills Cannot Contact Below Floor**
+contact_requests.offered_price < listing.ai_floor_price → rejected by trigger.
+Error shown: "Your offer is below the AI-calculated fair floor for this crop."
+
+**Rule 3 — Price Revision Auto-Cards**
+final_price < agreed_price → auto price_revisions record → auto yellow card.
+3 yellow cards in 30 days → auto red card. Red card = admin notified immediately.
+
+**Rule 4 — Negotiation Inside Platform Only**
+No phone numbers shared until both parties confirm deal done.
+
+**Rule 5 — Auto-Expire Listings**
+Listings older than 7 days with status = 'active' → auto 'expired'. Farmer gets SMS.
+
+**Rule 6 — Public Record Always On**
+transactions.public_record defaults to true. Only admin can set false.
+
+**Rule 7 — Suspended Mills Cannot Bid**
+mill_profiles.suspended = true → all contact request attempts blocked at trigger level.
+Farmer sees: "এই মিলটি বর্তমানে স্থগিত।" (This mill is currently suspended.)
+
+**Rule 8 — Admin Actions Always Logged**
+Every admin action (price update, card issued, suspension, dispute ruling) creates a record in admin_actions. This is the admin's own accountability trail.
+
+---
+
+## APPLICATION PAGES & ROUTES
+
+```
+Public (no login):
+  /                         Landing page
+  /prices                   Live buying prices board
+  /inventory                Mill processed rice inventory board
+  /transactions             Public transaction history
+  /mills/[id]               Public mill profile + trust score + card history
+
+Auth:
+  /login                    Phone OTP login
+  /register                 Role selection + phone OTP
+  /register/farmer          Farmer profile setup
+  /register/mill            Mill profile + preferences setup
+
+Farmer Dashboard (/farmer/*):
+  /farmer                   Dashboard home
+  /farmer/post              New crop listing (with AI floor display)
+  /farmer/listings          My listings + status
+  /farmer/requests          Incoming contact requests
+  /farmer/negotiate/[id]    Negotiation thread
+  /farmer/transactions      My completed transactions
+  /farmer/profile           Profile + settings
+
+Mill Dashboard (/mill/*):
+  /mill                     Dashboard home
+  /mill/feed                Farmer listings feed
+  /mill/requests            My sent contact requests
+  /mill/negotiate/[id]      Negotiation thread
+  /mill/inventory           Manage processed rice inventory
+  /mill/transactions        My completed transactions
+  /mill/preferences         Buying preferences + notifications
+  /mill/profile             Public profile preview + card history
+
+Admin Dashboard (/admin/*):
+  /admin                    Overview — platform health at a glance
+  /admin/approvals          Pending registrations (farmer + mill)
+  /admin/prices             Government reference price management
+  /admin/cards              Mill card management (yellow/red)
+  /admin/disputes           Price revision disputes awaiting ruling
+  /admin/mills              All mills — search, filter, suspend/unsuspend
+  /admin/farmers            All farmers — search, filter, view history
+  /admin/transactions       All transactions with full detail
+  /admin/analytics          Platform-wide charts and trends
+  /admin/settings           Platform settings (fee rates, expiry days, etc.)
+  /admin/audit              Admin action log (full audit trail)
+```
+
+---
+
+## PAGE-BY-PAGE SPECIFICATIONS
+
+### Landing Page (/)
+
+```
+Navbar:
+  - Logo: KrishiDam + কৃষিদাম
+  - Nav: Live Prices | Rice Inventory | Mills
+  - Language toggle: EN / BN
+  - Buttons: Login | Join as Farmer
+
+Hero:
+  - BN: "আপনার ধানের দাম আপনি ঠিক করুন"
+  - EN: "You set the price for your crop"
+  - Sub: "Mills compete. AI protects. Admin watches."
+  - CTAs: [Post My Crop] [I'm a Mill]
+
+Live stats bar (real-time):
+  - Active listings today
+  - Registered mills
+  - Transactions this month
+  - Avg price vs govt rate
+
+How it works (4 steps):
+  1. Farmer posts crop with quality details
+  2. AI calculates fair price floor — no mill can go below it
+  3. Mills compete, farmer picks best offer
+  4. Admin monitors every transaction — yellow/red cards for cheating mills
+
+Public price ticker (30s refresh):
+  Crop | Variety | District | Avg Buying Price | Trend (7d)
+
+Recent transactions (last 10):
+  Mill name | Crop | Qty | Price/kg | District | Date | Card indicator if revised
+```
+
+### Admin: Overview Dashboard (/admin)
+
+```
+Top alert bar:
+  - Pending approvals count (red badge if > 0)
+  - Unreviewed disputes count (amber badge if > 0)
+  - New red cards today (red badge if > 0)
+  - AI service status: Live / Cached / Down
+
+4 stat cards:
+  - Total active listings
+  - Transactions this week (+ % vs last week)
+  - Average price paid vs govt floor (compliance %)
+  - Mills with active yellow cards
+
+Two-column layout:
+  Left — Recent flags queue:
+    Each row: Mill name | Flag type | Auto/Manual | Date | [Review] button
+    Clicking Review → /admin/cards/[id]
+
+  Right — Price compliance chart:
+    Line chart: daily avg transaction price vs govt floor
+    Last 30 days
+    Shows if farmers are consistently getting above-floor prices
+
+Bottom — Today's activity feed:
+    Timestamped list of: new registrations, new transactions, flags triggered, admin actions
+```
+
+### Admin: Government Price Management (/admin/prices)
+
+```
+This is the most critical admin page. Admin sets the prices that feed the AI floor.
+
+Current prices table:
+  Crop | Variety | Price/40kg | Price/kg | Season | Effective From | Effective To | Last Updated By
+
+[Add New Price] button → modal:
+  - Crop type (dropdown)
+  - Variety (text)
+  - Price per 40kg (numeric — taka)
+  - Price per kg (auto-calculated)
+  - Season (e.g. "2025-boro")
+  - Effective from (date)
+  - Effective to (date)
+  - Source (text — e.g. "Khaddo Odhidoptor circular 2025")
+  - Notes (optional)
+  - [Save] → immediately invalidates price_floor_cache for affected crop/variety
+  - Admin action logged automatically
+
+Edit existing price:
+  - Same fields
+  - Shows who last updated and when
+  - Warning: "Updating this price will recalculate AI floors for all active listings of this crop."
+  - Confirmation required before save
+
+Price history tab:
+  - Full change log for each crop/variety
+  - Who changed it, from what to what, when
+```
+
+### Admin: Mill Card Management (/admin/cards)
+
+```
+This is where admin reviews and manages yellow/red cards.
+
+Filter tabs: All | Pending Review | Yellow | Red | Overridden
+
+Card queue (each row):
+  - Mill name (linked to mill profile)
+  - Card type: Yellow / Red badge
+  - Reason type
+  - Auto or Manual
+  - Transaction linked (if auto)
+  - Date issued
+  - Status: Pending Review / Confirmed / Overridden
+  - [Review] button
+
+Review modal:
+  - Card details
+  - Linked transaction full detail (original price, final price, difference)
+  - Farmer's account of what happened (if they added notes)
+  - Mill's account (if they disputed)
+  - Admin options:
+    [Confirm Card] — card stands, appears on mill public profile
+    [Override Card] — card removed, requires override reason (logged)
+    [Upgrade to Red] — if yellow but admin deems it severe
+    [Issue Suspension] — if pattern is egregious
+
+Manual card issuance:
+  [Issue Manual Card] button → modal:
+    - Select mill
+    - Card type: Yellow / Red
+    - Reason type
+    - Description (required)
+    - Link to transaction (optional)
+    - Admin note (internal, not public)
+    - [Issue] → logged in admin_actions, mill notified via SMS
+```
+
+### Admin: Disputes (/admin/disputes)
+
+```
+All transactions where farmer_disputed = true on a price_revision.
+
+Each dispute row:
+  - Transaction ID
+  - Mill name
+  - Farmer district (anonymized)
+  - Original agreed price
+  - Final paid price
+  - Difference (taka + %)
+  - Farmer's dispute reason
+  - Mill's response (if any)
+  - Days since dispute filed
+  - [Rule] button
+
+Ruling modal:
+  - Full transaction timeline
+  - Both parties' statements
+  - Admin ruling options:
+    [Uphold Dispute — Farmer Right] → mill gets yellow card, ruling noted publicly
+    [Dismiss Dispute — Mill Right] → no card, reason recorded
+    [Partial — Both Contributed] → no card, note recorded
+  - Admin ruling text (shown publicly on transaction record)
+  - [Submit Ruling] → both parties get SMS with outcome
+```
+
+### Admin: Analytics (/admin/analytics)
+
+```
+Date range selector (default: last 30 days)
+
+Charts:
+  1. Transaction volume by day (bar chart)
+  2. Avg price paid vs govt floor by crop type (line chart)
+  3. Mill card issuance trend (yellow vs red over time)
+  4. Top 5 mills by transaction volume
+  5. Top 5 districts by listing activity
+  6. AI floor compliance rate: % of transactions where final_price >= ai_floor_price
+
+Key metrics cards:
+  - Total GMV (gross merchandise value) this month
+  - Platform fee revenue (if applicable)
+  - Avg time from listing to deal (hours)
+  - Avg number of competing bids per listing
+  - Price revision rate (%)
+```
+
+### Farmer: Post Crop (/farmer/post)
+
+```
+Step 1 — Crop details:
+  - Crop type, variety, quantity, grade, moisture %, chita %
+  - Harvest date, available from, district + upazila
+
+Step 2 — AI Price Analysis:
+  - Loading: "AI বিশ্লেষণ করছে..."
+  - If cached result: show "সর্বশেষ ক্যাশড মূল্য — [timestamp]"
+  - Floor price prominently displayed
+  - Factor breakdown: govt rate contribution, market data, quality adjustment, seasonal factor
+  - Demand forecast: "X mills actively buying in your area"
+
+Step 3 — Set price range:
+  - Minimum: cannot go below AI floor (enforced + visual lock bar)
+  - Maximum: optional
+  - Notes: optional
+
+Step 4 — Review + post:
+  - Summary card
+  - 7-day expiry notice
+  - [Post Listing] → SMS confirmation
+```
+
+### Farmer: Negotiation Thread (/farmer/negotiate/[id])
+
+```
+Header:
+  - Mill name + trust score + card count (yellow/red)
+  - Warning banner if mill has red card: "এই মিলের বিরুদ্ধে গুরুতর অভিযোগ আছে।"
+
+Offer timeline:
+  - All messages + price offers
+  - AI floor as dashed line
+  - Cannot accept below floor
+
+Actions:
+  - [Accept This Offer] (only if >= floor)
+  - [Reject & Close]
+
+On accept:
+  - Transaction created
+  - Phone numbers unlock
+  - Both get SMS
+```
+
+### Mill: Feed (/mill/feed)
+
+```
+Filter bar: crop type, grade, district, sort
+
+Listing card:
+  - Crop + variety, qty, grade, moisture
+  - Farmer price range (min-max)
+  - District + upazila
+  - AI floor badge
+  - [Send Contact Request]
+
+Contact request modal:
+  - Opening offer (cannot go below AI floor)
+  - Message (optional)
+  - [Send] → farmer gets SMS + push
+```
+
+### Mill: Public Profile (/mills/[id])
+
+```
+Header:
+  - Mill name, district, member since
+  - Trust score bar (color: green >80, yellow 50-80, red <50)
+  - Card count: X yellow, X red
+
+Stats:
+  - Total transactions
+  - Avg price paid vs AI floor
+  - Price revision rate
+  - Avg response time
+
+Card history (public):
+  - Each card: type, date, reason, auto/manual
+  - Admin-confirmed cards shown with [Verified] tag
+  - Overridden cards shown as [Overridden by Admin] — still visible
+
+Transaction history (paginated)
+```
+
+---
+
+## MONETIZATION
+
+```
+Platform fees (admin configures in /admin/settings):
+
+1. Mill subscription: ৳500/month per mill for full access
+   - Free tier: view listings, cannot send contact requests
+   - Paid tier: unlimited contact requests + push notifications
+
+2. Transaction fee: 0.5% of total transaction value
+   - Deducted from mill's payment via bKash/Nagad webhook
+   - Logged as platform revenue in analytics
+
+3. Featured listing (future): farmer can pay ৳50 to boost listing
+   - Shown at top of mill feed for 48 hours
+
+Show a simple pricing page at /pricing (public, no login):
+  - Mill subscription tiers table
+  - Transaction fee explanation
+  - "No fees for farmers. Ever."
+```
+
+---
+
+## SMS NOTIFICATIONS (GreenSMS via n8n)
+
+```
+Farmer — new contact request:
+BN: "[MillName] আপনার [CropType] কিনতে আগ্রহী। অফার: ৳[price]/কেজি। KrishiDam-এ দেখুন।"
+
+Farmer — offer updated:
+BN: "[MillName] নতুন অফার দিয়েছে: ৳[price]/কেজি। KrishiDam-এ উত্তর দিন।"
+
+Farmer — deal confirmed:
+BN: "চুক্তি সম্পন্ন। [MillName]-এর সাথে [Qty]কেজি ৳[price]/কেজিতে। যোগাযোগ: [phone]"
+
+Farmer — listing expired:
+BN: "আপনার [CropType] লিস্টিং মেয়াদ শেষ। নতুন পোস্ট করুন।"
+
+Farmer — price revised at delivery:
+BN: "সতর্কতা: [MillName] ডেলিভারিতে দাম কমিয়েছে। এটি পাবলিক রেকর্ডে যাবে।"
+
+Farmer — dispute ruled:
+BN: "আপনার অভিযোগের সিদ্ধান্ত হয়েছে। KrishiDam-এ বিস্তারিত দেখুন।"
+
+Mill — new matching listing:
+BN: "নতুন [CropType] [Qty]কেজি [District]-এ। ন্যূনতম: ৳[floor]/কেজি। KrishiDam দেখুন।"
+
+Mill — yellow card issued:
+BN: "সতর্কতা: আপনার মিলে একটি হলুদ কার্ড যোগ হয়েছে। KrishiDam অ্যাডমিন রিভিউ করবে।"
+
+Mill — red card issued:
+BN: "জরুরি: আপনার মিলে একটি লাল কার্ড যোগ হয়েছে। KrishiDam অ্যাডমিনের সাথে যোগাযোগ করুন।"
+
+Mill — suspension notice:
+BN: "আপনার মিল সাময়িকভাবে স্থগিত করা হয়েছে। কারণ: [reason]। যোগাযোগ: admin@krishidam.com"
+
+OTP:
+BN: "আপনার KrishiDam কোড: [XXXX]। ১০ মিনিটের জন্য বৈধ।"
+```
+
+---
+
+## n8n AUTOMATION WORKFLOWS
+
+```
+Workflow 1 — New listing notification:
+  Trigger: new row in crop_listings
+  1. Call AI /match-mills
+  2. For each matched mill: send push + SMS if preference on
+  3. Log to notification_log
+
+Workflow 2 — Contact request SMS to farmer:
+  Trigger: new row in contact_requests
+  1. Fetch farmer phone + mill name + offered price
+  2. Send Bengali SMS
+  3. Log
+
+Workflow 3 — Price revision auto-card:
+  Trigger: transaction.price_revised = true
+  1. Create price_revisions record
+  2. Count mill's revisions in last 30 days
+  3. Issue yellow card if count >= 1
+  4. Issue red card if count >= 3
+  5. If red card: notify admin immediately (SMS + in-app)
+  6. Update trust_score
+  7. Send SMS to farmer and mill
+
+Workflow 4 — Listing expiry cron (every 6 hours):
+  1. Query active listings > 7 days old
+  2. Update status to 'expired'
+  3. Send SMS to each farmer
+
+Workflow 5 — Daily admin digest (8am):
+  1. Count: new registrations, new flags, unreviewed disputes, transactions
+  2. Send summary to admin phone
+  3. Send matching listing summary to each active mill
+
+Workflow 6 — Admin alert on red card:
+  Trigger: new red card created
+  1. Immediately notify admin via SMS
+  2. Create in-app alert on admin dashboard
+```
+
+---
+
+## SUPABASE RLS POLICIES
+
+```sql
+-- crop_listings: farmers see own, mills see all active, public sees active
+-- contact_requests: farmer sees received, mill sees sent, admin sees all
+-- negotiation_messages: only parties to that request, admin sees all
+-- transactions: parties see own, public sees completed (anonymized), admin sees all
+-- mill_inventory: mill sees own, public sees visible=true, admin sees all
+-- govt_prices: everyone reads, only admin writes
+-- mill_cards: public reads, system auto-writes, admin writes/overrides
+-- admin_actions: only admin reads own actions, super-admin sees all
+-- users: own profile read/write, public reads mill profiles only, admin reads all
+-- platform_settings: admin reads/writes, public reads non-sensitive keys only
+```
+
+---
+
+## COMPONENT LIBRARY
+
+```
+<PriceFloorBar />
+  Visual bar showing AI floor with farmer range on top
+  Red indicator + tooltip if trying to go below floor
+  Shows "Cached [timestamp]" if using fallback data
+
+<TrustBadge millId={id} />
+  Green/yellow/red badge with score + card count
+  Clickable → mill public profile
+
+<CardBadge type="yellow|red" count={n} />
+  Used on mill profile, negotiation header, admin card queue
+
+<ListingCard listing={...} role="mill|public" />
+  Crop details + price range + AI floor chip
+  Mill view adds [Contact] button
+  Suspended mill indicator if applicable
+
+<NegotiationThread requestId={id} />
+  Message timeline + price chart vs AI floor
+
+<PublicPriceBoard />
+  Auto-refreshing buying prices table, grouped by district
+
+<InventoryBoard />
+  Mill processed rice inventory, filterable
+
+<AIInsightCard />
+  Floor price + demand forecast + cached/live indicator
+
+<AdminCardQueue />
+  Paginated flag list with Review buttons
+  Filter by type, status, date
+
+<AdminPriceEditor />
+  Form for setting/updating govt reference prices
+  Shows invalidation warning
+
+<AdminAuditLog />
+  Timestamped admin action history, filterable
+
+<SMSStatusIndicator />
+  Last SMS sent/delivered chip (admin debug view)
+
+<SuspensionBanner millId={id} />
+  Shown on mill profile and feed if mill is suspended
+  Reason + suspension date
+```
+
+---
+
+## DEMO FLOW (Contest Presentation)
+
+```
+1. Admin sets prices (show /admin/prices):
+   BR-28 Boro = ৳32.00/kg for 2025-boro season
+   → AI floor will be calculated from this
+
+2. Farmer registers → posts 500kg BR-28, Grade A, Cumilla
+   → AI calculates floor: ৳29.50/kg (show factor breakdown)
+   → Demand: "4 mills active. Post now."
+   → Farmer sets ৳29.50 — ৳33.00
+   → SMS confirmation
+
+3. Mill feed shows listing
+   → Mill 1 offers ৳30.00
+   → Mill 2 offers ৳31.00
+   → Farmer counter: ৳31.50 → Mill 2 accepts ৳31.20
+   → Deal confirmed, phones unlock
+
+4. Delivery happens → Mill revises price to ৳29.80 (below agreed)
+   → Auto yellow card triggered
+   → Admin sees it on dashboard alert
+   → Admin reviews on /admin/cards → confirms card
+   → Mill's public profile now shows yellow card
+
+5. Show /transactions → this deal visible publicly
+   → Price revised column shows amber "Yes — ৳1.40 reduction"
+   → Farmer name hidden. Mill named.
+
+6. Show /admin/analytics:
+   → Compliance chart shows this mill below average
+   → Admin can issue suspension if pattern continues
+
+Demo punchline to judges:
+"Every farmer in Bangladesh can look up this mill before selling to them.
+The admin confirmed the card — this isn't just an algorithm, it's governance.
+That has never existed in agricultural commerce here before."
+```
+
+---
+
+## BUILD ORDER FOR CLAUDE CODE (PHASE STRUCTURE)
+
+Feed Claude Code one phase per session. Each phase builds on the previous.
+
+```
+PHASE 1 — Foundation
+  Supabase schema (all tables), RLS policies, Auth (phone OTP),
+  farmer registration, mill registration, admin role setup
+
+PHASE 2 — AI Service
+  FastAPI on Railway: /price-floor (with fallback), /demand-forecast, /match-mills
+  Supabase Edge Function proxy, price_floor_cache logic
+
+PHASE 3 — Farmer Flow
+  Post crop (4-step form with AI analysis), my listings, incoming requests, negotiation thread
+
+PHASE 4 — Mill Flow
+  Listings feed with filters, contact request modal, negotiation thread, inventory management
+
+PHASE 5 — Admin Core
+  Overview dashboard, govt price management (/admin/prices),
+  card management (/admin/cards), disputes (/admin/disputes)
+
+PHASE 6 — Admin Extended
+  Mill management (suspend/unsuspend), farmer management,
+  all transactions view, analytics charts, audit log, platform settings
+
+PHASE 7 — Public Boards
+  /prices live board, /inventory board, /transactions history,
+  /mills/[id] public profile, /pricing page
+
+PHASE 8 — Notifications
+  n8n workflows (all 6), web push for mills, in-app notification bell
+
+PHASE 9 — Polish + Demo Seed
+  Seed data (3 mills with different trust scores, 5 listings, 10 transactions,
+  2 price revisions, 1 dispute), Bengali/English toggle, mobile responsive (farmer side),
+  loading states, error states, AI fallback UI, demo walkthrough mode
+```
+
+---
+
+## IMPORTANT CONSTRAINTS
+
+1. **AI floor is absolute.** Cannot be overridden by anyone except via admin changing govt_prices. Even admin cannot directly edit ai_floor_price on a listing.
+
+2. **Admin actions are always logged.** Every write action by admin creates an admin_actions record. No silent changes.
+
+3. **Phone numbers are private until deal confirmed.** Not stored in any public-facing query.
+
+4. **Mill name always public. Farmer name never public.** This asymmetry is intentional.
+
+5. **Bengali first.** Default language Bengali. SMS always Bengali. Push Bengali by default. English toggle in navbar.
+
+6. **Mobile first for farmer side.** 360px minimum width. Admin and mill dashboard can be desktop-first.
+
+7. **Suspended mills see a clear reason.** Not just "suspended" — the reason set by admin is shown to the mill privately.
+
+8. **AI fallback never blocks farmers.** If AI is down, use cached floor. If no cache, use govt_price × 0.92. Always show timestamp.
+
+---
+
+## SEEDED DEMO DATA (Realistic Bangladesh Prices)
+
+```sql
+-- Government reference prices (2025 season, realistic figures)
+INSERT INTO govt_prices (crop_type, variety, price_per_40kg, price_per_kg, season, effective_from, source)
+VALUES
+  ('boro', 'BR-28',   1280, 32.00, '2025-boro', '2025-04-01', 'Khaddo Odhidoptor circular 2025'),
+  ('boro', 'BR-29',   1320, 33.00, '2025-boro', '2025-04-01', 'Khaddo Odhidoptor circular 2025'),
+  ('boro', 'Miniket', 1600, 40.00, '2025-boro', '2025-04-01', 'Khaddo Odhidoptor circular 2025'),
+  ('aman', 'BR-11',   1200, 30.00, '2024-aman', '2024-11-01', 'Khaddo Odhidoptor circular 2024'),
+  ('aman', 'Najirshail', 1800, 45.00, '2024-aman', '2024-11-01', 'Market benchmark 2024');
+
+-- Demo mills (3, with different trust scores and card histories)
+-- Mill 1: Honest miller — trust score 95, no cards
+-- Mill 2: Borderline — trust score 72, 2 yellow cards
+-- Mill 3: Bad actor — trust score 45, 1 red card, 3 yellow cards
+
+-- Demo farmer listings (5, different crops/districts/statuses)
+-- Demo completed transactions (10, showing price history)
+-- Demo price revisions (2 — one disputed, one accepted by farmer)
+-- Demo admin actions (3 — one price update, one card confirmation, one dispute ruling)
+```
+
+---
+
+## WHAT MAKES THIS WIN THE CONTEST
+
+**Emotionally:** Open /transactions on a projector. Show the mill with a red card. Show the admin confirmed it. Say: "For the first time in Bangladesh, a farmer can look up a mill's cheating history — and a human guardian has verified it."
+
+**Technically:** The AI floor is enforced at the database trigger level, not the UI. The admin action log is an immutable audit trail. These are production-grade design decisions, not demo tricks.
+
+**Governance story:** Unlike every other AI commerce platform, KrishiDam has a human in the loop. The admin is the face of trust. AI calculates, admin governs, public verifies. Three layers.
+
+**Commercially:** Mills pay subscription + transaction fees. Farmers pay nothing. Government gets real price compliance data. Three-sided value, sustainable model.
+
+**Demo punchline:** "Every farmer in Bangladesh can see this mill's yellow card history before selling to them. The AI flagged it. The admin confirmed it. The public can verify it. That governance layer has never existed in agricultural commerce here before."
+
+
